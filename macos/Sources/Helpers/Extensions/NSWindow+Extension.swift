@@ -85,18 +85,22 @@ extension NSWindow {
 
     /// Returns the visual tab index and matching tab button at the given screen point.
     func tabButtonHit(atScreenPoint screenPoint: NSPoint) -> (index: Int, tabButton: NSView)? {
-        guard let tabBarView, let tabBarWindow = tabBarView.window else { return nil }
+        let buttons = tabButtonsInVisualOrder()
+        guard !buttons.isEmpty else { return nil }
 
-        // In fullscreen, AppKit can host the titlebar and tab bar in a separate
-        // NSToolbarFullScreenWindow. Hit testing has to use that window's base
-        // coordinate space or content clicks can be misinterpreted as tab clicks.
-        let locationInTabBarWindow = tabBarWindow.convertPoint(fromScreen: screenPoint)
-        let locationInTabBar = tabBarView.convert(locationInTabBarWindow, from: nil)
-        guard tabBarView.bounds.contains(locationInTabBar) else { return nil }
+        // Determine which window hosts the tab buttons. In fullscreen, AppKit can
+        // host the titlebar and tab bar in a separate NSToolbarFullScreenWindow.
+        // We need to convert through that window's coordinate space.
+        guard let tabBarWindow = buttons.first?.window else { return nil }
+        let locationInWindow = tabBarWindow.convertPoint(fromScreen: screenPoint)
 
-        for (index, tabButton) in tabButtonsInVisualOrder().enumerated() {
-            let locationInTabButton = tabButton.convert(locationInTabBarWindow, from: nil)
-            if tabButton.bounds.contains(locationInTabButton) {
+        // Hit-test each tab button directly. We avoid gating on `tabBarView.bounds`
+        // because on macOS 26 Tahoe the tab bar is repositioned into the toolbar
+        // via Auto Layout constraints, and its bounds may not reflect the actual
+        // clickable area after rearrangement.
+        for (index, tabButton) in buttons.enumerated() {
+            let locationInButton = tabButton.convert(locationInWindow, from: nil)
+            if tabButton.bounds.contains(locationInButton) {
                 return (index, tabButton)
             }
         }

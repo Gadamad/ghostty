@@ -31,6 +31,13 @@ class TerminalWindow: NSWindow {
         return view
     }()
 
+    /// Visual indicator that shows a pin icon when the tab is pinned.
+    private lazy var tabPinIndicator: NSHostingView<TabPinIndicatorView> = {
+        let view = NSHostingView(rootView: TabPinIndicatorView(isPinned: isPinned))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
+
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private(set) var derivedConfig: DerivedConfig = .init()
 
@@ -64,6 +71,16 @@ class TerminalWindow: NSWindow {
         didSet {
             guard tabColor != oldValue else { return }
             tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
+            invalidateRestorableState()
+        }
+    }
+
+    /// Whether this tab is pinned. Pinned tabs show a pin indicator and require
+    /// confirmation before closing.
+    var isPinned: Bool = false {
+        didSet {
+            guard isPinned != oldValue else { return }
+            tabPinIndicator.rootView = TabPinIndicatorView(isPinned: isPinned)
             invalidateRestorableState()
         }
     }
@@ -159,12 +176,14 @@ class TerminalWindow: NSWindow {
         // zoomed state, etc. Note I tried to use SwiftUI here but ran into issues
         // where buttons were not clickable.
         tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
+        tabPinIndicator.rootView = TabPinIndicatorView(isPinned: isPinned)
 
         let stackView = NSStackView()
         stackView.orientation = .horizontal
         stackView.setHuggingPriority(.defaultHigh, for: .horizontal)
         stackView.spacing = 4
         stackView.alignment = .centerY
+        stackView.addArrangedSubview(tabPinIndicator)
         stackView.addArrangedSubview(tabColorIndicator)
         stackView.addArrangedSubview(keyEquivalentLabel)
         stackView.addArrangedSubview(resetZoomTabButton)
@@ -179,8 +198,23 @@ class TerminalWindow: NSWindow {
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return true }
 
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        // While inline tab editing is active, block system-initiated focus changes
+        // (hover effects, layout passes, tab animations) that would steal focus from
+        // the editor and dismiss it. Only allow user clicks and the editor itself.
+        if tabTitleEditor.isEditing, !tabTitleEditor.isPartOfEditor(responder) {
+            if let event = NSApp.currentEvent,
+               event.type == .leftMouseDown || event.type == .rightMouseDown {
+                tabTitleEditor.finishEditing(commit: true)
+                return super.makeFirstResponder(responder)
+            }
+            return false
+        }
+        return super.makeFirstResponder(responder)
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        if tabTitleEditor.handleMouseDown(event) {
+        if event.type == .leftMouseDown, tabTitleEditor.handleMouseDown(event) {
             return
         }
 
@@ -235,6 +269,11 @@ class TerminalWindow: NSWindow {
 
         guard let targetController = targetWindow.windowController as? BaseTerminalController else { return }
         targetController.promptTabTitle()
+    }
+
+    @objc private func togglePinTabFromContextMenu(_ sender: NSMenuItem) {
+        guard let targetWindow = sender.representedObject as? TerminalWindow else { return }
+        targetWindow.isPinned.toggle()
     }
 
     override func mergeAllWindows(_ sender: Any?) {
@@ -389,6 +428,11 @@ class TerminalWindow: NSWindow {
 
     override var title: String {
         didSet {
+            // Skip tab title updates while the inline editor is active.
+            // Shell title escape sequences can trigger layout changes that
+            // steal focus from the editor and dismiss it prematurely.
+            guard !tabTitleEditor.isEditing else { return }
+
             // Whenever we change the window title we must also update our
             // tab title if we're using custom fonts.
             tab.attributedTitle = attributedTitle
@@ -685,11 +729,31 @@ private struct TabColorIndicatorView: View {
         if let color = tabColor.displayColor {
             Circle()
                 .fill(Color(color))
-                .frame(width: 6, height: 6)
+                .frame(width: 12, height: 12)
         } else {
             Circle()
                 .fill(Color.clear)
-                .frame(width: 6, height: 6)
+                .frame(width: 12, height: 12)
+                .hidden()
+        }
+    }
+}
+
+/// A small pin icon displayed in the tab accessory view when the tab is pinned.
+/// When not pinned, the view is hidden to avoid taking up space.
+private struct TabPinIndicatorView: View {
+    let isPinned: Bool
+
+    var body: some View {
+        if isPinned {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 8))
+                .foregroundColor(.secondary)
+                .frame(width: 10, height: 10)
+        } else {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 8))
+                .frame(width: 10, height: 10)
                 .hidden()
         }
     }
@@ -700,6 +764,7 @@ private struct TabColorIndicatorView: View {
 extension TerminalWindow {
     private static let closeTabsOnRightMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.closeTabsOnTheRightMenuItem")
     private static let changeTitleMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.changeTitleMenuItem")
+    private static let pinTabMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.pinTabMenuItem")
     private static let tabColorSeparatorIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorSeparator")
 
     private static let tabColorPaletteIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorPalette")
@@ -754,6 +819,7 @@ extension TerminalWindow {
     private func appendTabModifierSection(to menu: NSMenu, target: TerminalController?) {
         menu.removeItems(withIdentifiers: [
             Self.tabColorSeparatorIdentifier,
+            Self.pinTabMenuItemIdentifier,
             Self.changeTitleMenuItemIdentifier,
             Self.tabColorPaletteIdentifier
         ])
@@ -761,6 +827,20 @@ extension TerminalWindow {
         let separator = NSMenuItem.separator()
         separator.identifier = Self.tabColorSeparatorIdentifier
         menu.addItem(separator)
+
+        // Pin Tab / Unpin Tab
+        let targetWindow = target?.window as? TerminalWindow
+        let pinned = targetWindow?.isPinned ?? false
+        let pinItem = NSMenuItem(
+            title: pinned ? "Unpin Tab" : "Pin Tab",
+            action: #selector(TerminalWindow.togglePinTabFromContextMenu(_:)),
+            keyEquivalent: ""
+        )
+        pinItem.identifier = Self.pinTabMenuItemIdentifier
+        pinItem.target = self
+        pinItem.representedObject = targetWindow
+        pinItem.setImageIfDesired(systemSymbolName: pinned ? "pin.slash" : "pin")
+        menu.addItem(pinItem)
 
         // Rename Tab...
         let changeTitleItem = NSMenuItem(title: "Rename Tab...", action: #selector(TerminalWindow.renameTabFromContextMenu(_:)), keyEquivalent: "")

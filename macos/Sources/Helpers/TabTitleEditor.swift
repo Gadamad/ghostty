@@ -43,6 +43,15 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
     /// Local event monitor so fullscreen titlebar-window clicks can also trigger rename.
     private var eventMonitor: Any?
 
+    /// Whether inline editing is currently in progress.
+    var isEditing: Bool { inlineTitleEditor != nil }
+
+    /// Returns whether the given responder is the inline editor or its active field editor.
+    func isPartOfEditor(_ responder: NSResponder?) -> Bool {
+        guard let responder, let editor = inlineTitleEditor else { return false }
+        return responder === editor || responder === editor.currentEditor()
+    }
+
     /// Active inline editor view, if editing is in progress.
     private weak var inlineTitleEditor: NSTextField?
     /// Tab window currently being edited.
@@ -86,7 +95,9 @@ final class TabTitleEditor: NSObject, NSTextFieldDelegate {
         // NSToolbarFullScreenWindow. Only allow clicks from the host window or its
         // fullscreen tab bar window so rename handling stays scoped to this tab strip.
         let sourceWindow = event.window ?? hostWindow
-        guard sourceWindow === hostWindow || sourceWindow === hostWindow.tabBarView?.window
+        let tabBarWindow = hostWindow.tabBarView?.window
+            ?? hostWindow.tabButtonsInVisualOrder().first?.window
+        guard sourceWindow === hostWindow || sourceWindow === tabBarWindow
         else { return false }
 
         // Find the tab window that is being clicked.

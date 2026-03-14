@@ -1237,6 +1237,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             return
         }
 
+        // If the tab is pinned, always confirm before closing
+        if (window as? TerminalWindow)?.isPinned == true {
+            confirmClose(
+                messageText: "Close Pinned Tab?",
+                informativeText: "This tab is pinned. Are you sure you want to close it?"
+            ) {
+                self.closeTabImmediately()
+            }
+            return
+        }
+
         guard surfaceTree.contains(where: { $0.needsConfirmQuit }) else {
             closeTabImmediately()
             return

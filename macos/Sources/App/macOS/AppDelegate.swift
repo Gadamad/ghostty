@@ -845,7 +845,8 @@ class AppDelegate: NSObject,
         // clean it up here to trigger a correct update of the current config.
         UserDefaults.ghostty.removeObject(forKey: "CustomGhosttyIcon")
         DispatchQueue.global().async {
-            UserDefaults.ghostty.appIcon = AppIcon(config: config)
+            // Ghostty Adam fork: default to Blueprint icon when no custom icon is configured.
+            UserDefaults.ghostty.appIcon = AppIcon(config: config) ?? .blueprint
             DistributedNotificationCenter.default()
                 .postNotificationName(.ghosttyIconDidChange, object: nil, userInfo: nil, deliverImmediately: true)
         }

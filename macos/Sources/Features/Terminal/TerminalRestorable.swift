@@ -41,13 +41,14 @@ extension TerminalRestorable {
 
 /// The state stored for terminal window restoration.
 class TerminalRestorableState: TerminalRestorable {
-    class var version: Int { 7 }
+    class var version: Int { 8 }
 
     let focusedSurface: String?
     let surfaceTree: SplitTree<Ghostty.SurfaceView>
     let effectiveFullscreenMode: FullscreenMode?
     let tabColor: TerminalTabColor
     let titleOverride: String?
+    let isPinned: Bool
 
     init(from controller: TerminalController) {
         self.focusedSurface = controller.focusedSurface?.id.uuidString
@@ -55,6 +56,7 @@ class TerminalRestorableState: TerminalRestorable {
         self.effectiveFullscreenMode = controller.fullscreenStyle?.fullscreenMode
         self.tabColor = (controller.window as? TerminalWindow)?.tabColor ?? .none
         self.titleOverride = controller.titleOverride
+        self.isPinned = (controller.window as? TerminalWindow)?.isPinned ?? false
     }
 
     required init(copy other: TerminalRestorableState) {
@@ -63,6 +65,7 @@ class TerminalRestorableState: TerminalRestorable {
         self.effectiveFullscreenMode = other.effectiveFullscreenMode
         self.tabColor = other.tabColor
         self.titleOverride = other.titleOverride
+        self.isPinned = other.isPinned
     }
 }
 
@@ -123,6 +126,9 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
 
         // Restore our tab color
         (window as? TerminalWindow)?.tabColor = state.tabColor
+
+        // Restore pin state
+        (window as? TerminalWindow)?.isPinned = state.isPinned
 
         // Restore the tab title override
         c.titleOverride = state.titleOverride

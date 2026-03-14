@@ -85,17 +85,18 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
             return
         }
 
-        guard let tabBarView else {
-            super.sendEvent(event)
-            return
-        }
-
         guard !tabTitleEditor.handleRightMouseDown(event) else {
             return
         }
 
-        let locationInTabBar = tabBarView.convert(event.locationInWindow, from: nil)
-        guard tabBarView.bounds.contains(locationInTabBar) else {
+        // Check if the right-click is within any tab button. We hit-test against
+        // individual buttons rather than tabBarView.bounds because on Tahoe the
+        // tab bar is repositioned into the toolbar and its bounds may not match
+        // the actual clickable area.
+        let screenPoint = convertPoint(toScreen: event.locationInWindow)
+        guard tabButtonHit(atScreenPoint: screenPoint) != nil,
+              let tabBarView
+        else {
             super.sendEvent(event)
             return
         }
@@ -183,6 +184,27 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
             let titlebarView,
             let tabBarView = self.tabBarView
         else { return }
+
+        // Don't rebuild tab bar layout while inline editing is active.
+        // Relaying out the tab button removes the editor's field editor
+        // from the responder chain, which triggers controlTextDidEndEditing
+        // and dismisses the rename prematurely. We still re-register the
+        // frame change observer so we pick up changes after editing ends.
+        guard !tabTitleEditor.isEditing else {
+            tabBarView.postsFrameChangedNotifications = true
+            tabBarObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: tabBarView,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.tabBarObserver = nil
+                DispatchQueue.main.async {
+                    self.setupTabBar()
+                }
+            }
+            return
+        }
 
         // View model updates must happen on their own ticks.
         DispatchQueue.main.async { [weak self] in
